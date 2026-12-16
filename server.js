@@ -19,7 +19,7 @@ const ARENA_HALF_D = 14;
 const CARD_COSTS = {
   laser: 3,
   pulse: 4,
-  wide: 5,
+  wide: 4,
   gate: 2,
   kick: 5,
   snare: 4,
