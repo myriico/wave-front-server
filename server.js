@@ -36,6 +36,11 @@ function sanitizeName(raw) {
   return cleaned || 'PLAYER';
 }
 
+function sanitizeIcon(raw) {
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) ? ((n % 3) + 3) % 3 : 0;
+}
+
 function sanitizeDeck(rawDeck) {
   if (!Array.isArray(rawDeck) || rawDeck.length !== 6) return null;
   const valid = rawDeck.filter((id) => typeof id === 'string' && Object.prototype.hasOwnProperty.call(CARD_COSTS, id));
@@ -103,6 +108,7 @@ function createRoom(p1, p2) {
     roomId,
     seed,
     opponentName: p2.playerName,
+    opponentIcon: p2.playerIcon ?? 0,
     opponentLevel: p2.avgLevel,
   });
 
@@ -111,6 +117,7 @@ function createRoom(p1, p2) {
     roomId,
     seed,
     opponentName: p1.playerName,
+    opponentIcon: p1.playerIcon ?? 0,
     opponentLevel: p1.avgLevel,
   });
 }
@@ -171,6 +178,7 @@ wss.on('connection', (ws) => {
         return;
       }
       ws.playerName = sanitizeName(msg.name);
+      ws.playerIcon = sanitizeIcon(msg.icon);
       ws.deck = deck;
       ws.avgLevel = Math.max(1, Math.min(10, Math.round(Number(msg.avgLevel) || 1)));
 
