@@ -9,7 +9,8 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .map((s) => s.trim())
   .filter(Boolean);
 
-const MAX_PAYLOAD_BYTES = 2048;
+const MAX_PAYLOAD_BYTES = 4096;
+const MAX_GHOST_POOL = 100;
 const MAX_MSGS_PER_SEC = 20;
 const MATCH_TIMEOUT_MS = 150_000;
 const ARENA_HALF_W = 7;
@@ -47,6 +48,49 @@ function sanitizeDeck(rawDeck) {
   return valid.length === 6 ? valid : null;
 }
 
+function sanitizeGhostProfile(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!Array.isArray(raw.deck) || raw.deck.length !== 6) return null;
+  const deck = [];
+  for (const item of raw.deck) {
+    if (!item || typeof item.id !== 'string' || !Object.prototype.hasOwnProperty.call(CARD_COSTS, item.id)) {
+      return null;
+    }
+    const lv = Math.max(1, Math.min(10, Math.round(Number(item.lv) || 1)));
+    deck.push({ id: item.id, lv });
+  }
+  const clampNum = (v, min, max, fallback) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  };
+  const lpRaw = raw.lanePreference && typeof raw.lanePreference === 'object' ? raw.lanePreference : {};
+  const l = clampNum(lpRaw.left, 0.01, 1, 0.34);
+  const c = clampNum(lpRaw.center, 0.01, 1, 0.33);
+  const r = clampNum(lpRaw.right, 0.01, 1, 0.33);
+  const lSum = l + c + r;
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags.filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, 20)).filter(Boolean).slice(0, 2)
+    : [];
+  const openingCardId = typeof raw.openingCardId === 'string' && Object.prototype.hasOwnProperty.call(CARD_COSTS, raw.openingCardId)
+    ? raw.openingCardId
+    : deck[0].id;
+  return {
+    playerName: sanitizeName(raw.playerName),
+    playerIcon: sanitizeIcon(raw.playerIcon),
+    deck,
+    firstMoveDelay: Number(clampNum(raw.firstMoveDelay, 0.4, 12.0, 2.5).toFixed(2)),
+    avgEnergySpent: Number(clampNum(raw.avgEnergySpent, 2.5, 9.5, 5.0).toFixed(2)),
+    lanePreference: {
+      left: Number((l / lSum).toFixed(2)),
+      center: Number((c / lSum).toFixed(2)),
+      right: Number((r / lSum).toFixed(2)),
+    },
+    frontRatio: Number(clampNum(raw.frontRatio, 0.1, 0.95, 0.55).toFixed(2)),
+    openingCardId,
+    tags,
+  };
+}
+
 function safeSend(ws, obj) {
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify(obj));
@@ -80,6 +124,7 @@ const wss = new WebSocketServer({
 
 const waitingQueue = [];
 const rooms = new Map();
+const ghostPool = [];
 let nextRoomId = 1;
 
 function removeFromQueue(ws) {
@@ -229,6 +274,27 @@ wss.on('connection', (ws) => {
         z: -z,
         level,
       });
+      return;
+    }
+
+    if (msg.type === 'request_ghost') {
+      removeFromQueue(ws);
+      const excludeName = sanitizeName(msg.name || ws.playerName);
+      const candidates = ghostPool.filter((g) => g.playerName !== excludeName);
+      const pool = candidates.length > 0 ? candidates : ghostPool;
+      const picked = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
+      safeSend(ws, { type: 'ghost_profile', profile: picked });
+      return;
+    }
+
+    if (msg.type === 'upload_ghost') {
+      const clean = sanitizeGhostProfile(msg.profile);
+      if (clean) {
+        const idx = ghostPool.findIndex((g) => g.playerName === clean.playerName);
+        if (idx !== -1) ghostPool.splice(idx, 1);
+        ghostPool.unshift(clean);
+        if (ghostPool.length > MAX_GHOST_POOL) ghostPool.length = MAX_GHOST_POOL;
+      }
       return;
     }
 
